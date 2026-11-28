@@ -1,0 +1,962 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cat Avatar Mirror</title>
+<style>
+  /* ===== 見た目（シンプル＆ポップ） ===== */
+  :root {
+    --bg: #fff6e9;
+    --card: #ffffff;
+    --accent: #ff8fab;
+    --accent2: #8ecae6;
+    --text: #3d3d3d;
+    --muted: #8a8a8a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Hiragino Maru Gothic ProN", "M PLUS Rounded 1c", "Segoe UI", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+  }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  h1 span { color: var(--accent); }
+
+  .stage {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+    max-width: 1100px;
+  }
+
+  /* 左：カメラ */
+  .camera {
+    position: relative;
+    flex: 1 1 560px;
+    max-width: 720px;
+    aspect-ratio: 4 / 3;
+    border-radius: 20px;
+    overflow: hidden;
+    background: #222;
+    box-shadow: 0 6px 0 var(--accent2);
+  }
+  .camera video, .camera canvas {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);          /* 鏡のように左右反転 */
+  }
+  .debug-label {
+    position: absolute; left: 12px; top: 12px;
+    background: rgba(0,0,0,.55); color: #fff;
+    padding: 6px 10px; border-radius: 10px;
+    font: 13px/1.5 ui-monospace, monospace;
+    white-space: pre;
+  }
+  .status {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 16px; text-align: center; padding: 20px;
+  }
+
+  /* 右：猫アバターの小窓 */
+  .side { display: flex; flex-direction: column; gap: 12px; align-items: center; }
+  .avatar {
+    position: relative;
+    width: 280px; height: 280px;
+    border-radius: 28px;
+    background: radial-gradient(circle at 50% 40%, #fff 0%, #ffe5ec 70%);
+    box-shadow: 0 6px 0 var(--accent);
+    overflow: hidden;
+  }
+  .cat {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 190px; line-height: 1;
+    animation: bob 2.4s ease-in-out infinite;
+    user-select: none;
+  }
+  .cat img { width: 85%; height: 85%; object-fit: contain; }
+  .overlay {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    line-height: 1;
+    pointer-events: none;
+    user-select: none;
+  }
+  .overlay.pop { animation: pop .35s cubic-bezier(.3,1.6,.5,1); }
+  .gesture-name { font-size: 15px; color: var(--muted); min-height: 1.5em; }
+
+  .controls {
+    display: flex; flex-direction: column; gap: 6px;
+    background: var(--card); padding: 10px 14px; border-radius: 14px;
+    font-size: 14px;
+  }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.7; max-width: 280px; }
+
+  /* 画像の割り当てパネル */
+  .slots {
+    background: var(--card); padding: 10px; border-radius: 14px; width: 280px;
+  }
+  .slots-title { font-size: 13px; margin: 0 0 6px; }
+  .slots-title small { color: var(--muted); font-weight: normal; }
+  .slot-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+  .slot-header { grid-column: 1 / -1; font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .slot {
+    position: relative; aspect-ratio: 1; border-radius: 12px;
+    border: 2px dashed #ddd; background: #fafafa; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 22px; overflow: hidden; transition: border-color .15s, transform .15s;
+  }
+  .slot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; }
+  .slot .slot-label {
+    position: absolute; bottom: 0; left: 0; right: 0; font-size: 10px; text-align: center;
+    background: rgba(255,255,255,.85); padding: 1px 0;
+  }
+  .slot.selected { border: 3px solid var(--accent); transform: scale(1.04); }
+  .slot.active { box-shadow: 0 0 0 3px var(--accent2); }   /* 今認識中のポーズ */
+  .slot.dragover { border-color: var(--accent2); background: #eef8fc; }
+  .slot .clear {
+    position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%;
+    border: none; background: rgba(0,0,0,.55); color: #fff; font-size: 11px; line-height: 18px;
+    padding: 0; cursor: pointer; z-index: 1;
+  }
+
+  @keyframes bob { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-6px) } }
+  @keyframes pop {
+    0% { transform: translate(-50%, -50%) scale(.2); opacity: 0 }
+    100% { transform: translate(-50%, -50%) scale(1); opacity: 1 }
+  }
+</style>
+</head>
+<body>
+  <h1>🐾 Cat Avatar <span>Mirror</span></h1>
+
+  <div class="stage">
+    <!-- 左：自分のカメラ映像 -->
+    <div class="camera">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="canvas"></canvas>
+      <div id="debugLabel" class="debug-label">-</div>
+      <div id="status" class="status">モデルを読み込み中…</div>
+    </div>
+
+    <!-- 右：猫アバター -->
+    <div class="side">
+      <div class="avatar" id="avatar">
+        <div class="cat" id="cat"></div>
+        <div class="overlay" id="accent"></div>   <!-- 表情の添え絵文字 -->
+        <div class="overlay" id="overlay"></div>  <!-- 手のポーズの絵文字 -->
+      </div>
+      <div class="gesture-name" id="gestureName"></div>
+
+      <div class="controls">
+        <label><input type="checkbox" id="chkSkeleton" checked> 手の骨格を描画</label>
+        <label><input type="checkbox" id="chkLabel" checked> ジェスチャー名を表示</label>
+      </div>
+      <div class="slots">
+        <p class="slots-title">🖼️ ポーズ画像 <small>枠を選んで Ctrl+V／ドロップ／クリック</small></p>
+        <div class="slot-grid" id="slotGrid"></div>
+        <input type="file" id="filePicker" accept="image/*" hidden>
+      </div>
+      <div class="hint">
+        <span id="hintList"></span>
+        画像を入れたポーズは、絵文字の代わりにその画像に切り替わります。
+      </div>
+    </div>
+  </div>
+
+<script type="module">
+// =====================================================================
+//  ライブラリ：MediaPipe Tasks Vision（CDN から ES Module として読み込み）
+// =====================================================================
+import {
+  FilesetResolver, HandLandmarker, FaceLandmarker, PoseLandmarker, DrawingUtils,
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+// =====================================================================
+//  設定（ここを書き換えればカスタマイズできる）
+// =====================================================================
+const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const HAND_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const FACE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const POSE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+
+// 猫画像のURL。空文字なら 🐱 絵文字で仮置き。
+// 例: "./cat.png"（index.html と同じフォルダに置いた画像）
+const CAT_IMAGE_URL = "";
+const CAT_EMOJI = "🐱";
+
+// チラつき防止：直近 VOTE_WINDOW フレームのうち VOTE_MIN 回以上出た判定に切り替える（多数決）
+//   ※「連続N回」だと1フレームの誤検出でリセットされるので、多数決の方が安定する
+const VOTE_WINDOW = 8;
+const VOTE_MIN = 5;
+
+// 判定のしきい値（距離はすべて「顔の高さ」や「手の大きさ」に対する比率）
+const TH = {
+  // 指の状態は3D関節角度で判定（付け根の骨と指先の骨のなす角。まっすぐ＝0°）
+  //   手がカメラを向いていても横を向いていても同じように判定できる
+  bendExtended: 50,     // これ以下(度)なら「伸びている」
+  bendCurled: 80,       // これ以上(度)なら「曲がっている」
+  fingerExtended: 1.25, // （3D情報がないときの予備）指先-手首 / 第2関節-手首
+  fingerCurled: 1.05,
+  shushDist: 0.13,      // 人差し指（第2関節〜指先の線分）と口中心の距離 / 顔の高さ
+  pointMouthDist: 0.45, // 口元を指さすときの 指先-口 の距離上限 / 顔の高さ
+  pointMouthCos: 0.6,   // 指の向きと「指先→口」方向の一致度（cos）
+  pointUpRatio: 1.8,    // 上向き判定：縦成分 / 横成分 がこれ以上
+  pointUpAwayFromMouth: 0.6, // 上を指すとき、指先が口からこれ以上離れていること
+  // 頭を抱える：手のひら中心が「顔の中心より上」かつ「頭のてっぺん／こめかみ付近」
+  headHoldAboveTop: 0.7, // おでこ(上端)からこれ以上 上に離れていたら対象外 / 顔の高さ
+  headHoldSide: 0.9,     // 顔の中心から左右にこれ以上離れていたら対象外 / 顔の高さ
+  headHoldEdge: 0.4,     // 顔の真ん前(目の前)は除外：中心から左右にこれ以上離れている or 頭の上
+  // 相手を指さす（カメラに向けて指さす）：奥行き z を使う
+  pointYouZ: 0.5,         // 人差し指の向き(3D)のうち、カメラ方向(z)成分の割合
+  // グッド：親指の先が人差し指の付け根より、手のひらサイズ×これ以上 上にある
+  thumbUp: 0.4,
+  // 舌を出す：唇の間の「舌っぽい色」のピクセル割合
+  tongueMinGap: 0.03,   // 唇がこれ以上開いているときだけ色を調べる / 顔の高さ
+  tongueRatio: 0.35,    // 舌色ピクセルの割合がこれ以上で「舌を出している」
+  // ---- 肩・腕（Pose）----
+  poseVisibility: 0.5,  // 肩・肘・手首の可視度がこれ未満の腕は使わない
+  handToArm: 0.5,       // 手(手首)と腕(手首)を同一とみなす距離 / 肩幅
+  flexElbowMin: 30,     // 力こぶ：肘の角度の範囲(度)
+  flexElbowMax: 125,
+  flexElbowOut: 0.25,   // 力こぶ：肘が肩から横に出ている量 / 肩幅
+  headHoldWrist: 1.2,   // 頭を抱える：手首と頭の距離 / 頭の大きさ
+  banzaiAbove: 0.5,     // バンザイ：手首が 鼻より 頭の大きさ×これ以上 上
+};
+
+// =====================================================================
+//  ランドマーク番号（MediaPipe の定義）
+// =====================================================================
+const H = { WRIST: 0, THUMB_MCP: 2, THUMB_TIP: 4, INDEX_MCP: 5, PINKY_MCP: 17, INDEX_PIP: 6, INDEX_TIP: 8,
+            MIDDLE_MCP: 9, MIDDLE_PIP: 10, MIDDLE_TIP: 12, RING_PIP: 14, RING_TIP: 16,
+            PINKY_PIP: 18, PINKY_TIP: 20 };
+const F = { TOP: 10, CHIN: 152, LIP_UPPER: 13, LIP_LOWER: 14, MOUTH_IN_L: 78, MOUTH_IN_R: 308 };
+// Pose：L/R は本人から見た左右（鏡表示では画面の右が L）
+const P = { NOSE: 0, L_SHOULDER: 11, R_SHOULDER: 12, L_ELBOW: 13, R_ELBOW: 14, L_WRIST: 15, R_WRIST: 16 };
+const ARM_CONNECTIONS = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16]].map(([start, end]) => ({ start, end }));
+
+// =====================================================================
+//  幾何ヘルパー
+//  ※ MediaPipe の座標は x,y とも 0〜1 に正規化されている。
+//    横長映像だと x と y の縮尺が違うので、x に (幅/高さ) を掛けて揃えてから計算する。
+// =====================================================================
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); // 奥行き込み
+const avg = (pts) => ({ x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length });
+const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const cosBetween = (u, v) => (u.x * v.x + u.y * v.y) / (Math.hypot(u.x, u.y) * Math.hypot(v.x, v.y) + 1e-9);
+// 点 p と線分 ab の距離
+function distToSegment(p, a, b) {
+  const ab = sub(b, a), ap = sub(p, a);
+  const t = Math.max(0, Math.min(1, (ap.x * ab.x + ap.y * ab.y) / (ab.x * ab.x + ab.y * ab.y + 1e-9)));
+  return dist(p, { x: a.x + ab.x * t, y: a.y + ab.y * t });
+}
+
+// 2つのベクトルのなす角（度）。z があれば3Dで計算
+function angleDeg(u, v) {
+  const uz = u.z ?? 0, vz = v.z ?? 0;
+  const c = (u.x * v.x + u.y * v.y + uz * vz) / (Math.hypot(u.x, u.y, uz) * Math.hypot(v.x, v.y, vz) + 1e-9);
+  return Math.acos(Math.max(-1, Math.min(1, c))) * 180 / Math.PI;
+}
+const sub3 = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+
+// 指の曲がり具合（度）：付け根側の骨(MCP→PIP)と指先側の骨(DIP→TIP)のなす角
+//   hand.world（MediaPipe の3D実寸座標）を使うので、手の向き・カメラとの距離に左右されない
+//   指の番号は TIP-3=MCP, TIP-2=PIP, TIP-1=DIP の並び（親指も同じ並び）
+function fingerBend(hand, tip) {
+  const w = hand.world;
+  return angleDeg(sub3(w[tip - 2], w[tip - 3]), sub3(w[tip], w[tip - 1]));
+}
+// 予備：3D情報がないときは 指先-手首 / 第2関節-手首 の比で判定
+function fingerRatio(hand, tip, pip) {
+  return dist(hand[tip], hand[H.WRIST]) / (dist(hand[pip], hand[H.WRIST]) + 1e-9);
+}
+const isExtended = (hand, tip, pip) =>
+  hand.world ? fingerBend(hand, tip) < TH.bendExtended : fingerRatio(hand, tip, pip) > TH.fingerExtended;
+const isCurled = (hand, tip, pip) =>
+  hand.world ? fingerBend(hand, tip) > TH.bendCurled : fingerRatio(hand, tip, pip) < TH.fingerCurled;
+
+// 4本の指（人差し指〜小指）がすべて曲がっている＝拳
+const isFistHand = (hand) =>
+  isCurled(hand, H.INDEX_TIP, H.INDEX_PIP) && isCurled(hand, H.MIDDLE_TIP, H.MIDDLE_PIP)
+  && isCurled(hand, H.RING_TIP, H.RING_PIP) && isCurled(hand, H.PINKY_TIP, H.PINKY_PIP);
+
+// ---- 肩・腕 ----
+// 肘の角度（度）：まっすぐ伸ばす＝180°、曲げるほど小さい
+const elbowAngle = (arm) => 180 - angleDeg(sub(arm.elbow, arm.shoulder), sub(arm.wrist, arm.elbow));
+// 腕に対応する手（手首どうしが近いもの）を探す。なければ null
+function handForArm(hands, arm, body) {
+  let best = null, bestD = TH.handToArm * body.shoulderW;
+  for (const h of hands) {
+    const d = dist(h[H.WRIST], arm.wrist);
+    if (d < bestD) { best = h; bestD = d; }
+  }
+  return best;
+}
+
+// 人差し指だけ立てている（中指・薬指・小指は曲げている）
+function isIndexOnly(hand) {
+  return isExtended(hand, H.INDEX_TIP, H.INDEX_PIP)
+      && isCurled(hand, H.MIDDLE_TIP, H.MIDDLE_PIP)
+      && isCurled(hand, H.RING_TIP, H.RING_PIP)
+      && isCurled(hand, H.PINKY_TIP, H.PINKY_PIP);
+}
+// 人差し指の向き（付け根→指先）
+const indexDir = (hand) => sub(hand[H.INDEX_TIP], hand[H.INDEX_MCP]);
+
+// 顔の情報（口の中心・顔の高さ）
+function faceInfo(face) {
+  if (!face) return null;
+  return {
+    mouth: mid(face[F.LIP_UPPER], face[F.LIP_LOWER]),
+    height: dist(face[F.TOP], face[F.CHIN]),
+    lipGap: dist(face[F.LIP_UPPER], face[F.LIP_LOWER]),
+  };
+}
+
+// =====================================================================
+//  ジェスチャー判定関数
+//  ctx = { hands: [21点の配列, ...], face: 478点の配列 or null, faceInfo }
+//  それぞれ true / false を返すだけ。新しいジェスチャーは関数を足して GESTURES に登録する。
+// =====================================================================
+
+// 🤫 人差し指を唇に当てる（指が縦向き・指の線分が口の中心付近を通る）
+function detectShush({ hands, faceInfo: fi }) {
+  if (!fi) return false;
+  return hands.some((hand) => {
+    const indexUp = isExtended(hand, H.INDEX_TIP, H.INDEX_PIP)
+                 && isCurled(hand, H.RING_TIP, H.RING_PIP)
+                 && isCurled(hand, H.PINKY_TIP, H.PINKY_PIP); // 中指は多少ゆるくてもOK
+    if (!indexUp) return false;
+    const d = indexDir(hand);
+    const vertical = d.y < 0 && Math.abs(d.y) > Math.abs(d.x);
+    const onLips = distToSegment(fi.mouth, hand[H.INDEX_PIP], hand[H.INDEX_TIP]) / fi.height < TH.shushDist;
+    return vertical && onLips;
+  });
+}
+
+// 👅 口元を指さす（指先が口の近く＆指の向きが口を向いている）
+function detectPointMouth({ hands, faceInfo: fi }) {
+  if (!fi) return false;
+  return hands.some((hand) => {
+    if (!isIndexOnly(hand)) return false;
+    const tip = hand[H.INDEX_TIP];
+    const near = dist(tip, fi.mouth) / fi.height < TH.pointMouthDist;
+    const towardMouth = cosBetween(indexDir(hand), sub(fi.mouth, hand[H.INDEX_MCP])) > TH.pointMouthCos;
+    return near && towardMouth;
+  });
+}
+
+// 🕶️ 人差し指で上を指さす（ほぼ真上・口元からは離れている）
+function detectPointUp({ hands, faceInfo: fi }) {
+  return hands.some((hand) => {
+    if (!isIndexOnly(hand)) return false;
+    const d = indexDir(hand);
+    const up = d.y < 0 && Math.abs(d.y) > Math.abs(d.x) * TH.pointUpRatio;
+    const away = !fi || dist(hand[H.INDEX_TIP], fi.mouth) / fi.height > TH.pointUpAwayFromMouth;
+    return up && away;
+  });
+}
+
+// 💪 拳を握る／力こぶ（4本の指がすべて曲がっている）
+function detectFist({ hands }) {
+  return hands.some(isFistHand);
+}
+
+// 💪 力こぶ（腕で判定）：肘を曲げて横に張り、前腕が上を向いている＋その手が拳
+//   手が画面外などで検出できないときは腕の形だけで判定する
+function detectFlex({ hands, arms, body }) {
+  return arms.some((arm) => {
+    const ang = elbowAngle(arm);
+    const bent = ang > TH.flexElbowMin && ang < TH.flexElbowMax;
+    const forearmUp = arm.wrist.y < arm.elbow.y;
+    const elbowOut = Math.abs(arm.elbow.x - arm.shoulder.x) > TH.flexElbowOut * body.shoulderW;
+    const elbowNotLow = arm.elbow.y < arm.shoulder.y + 0.6 * body.shoulderW; // 肘が下がりきっていない
+    if (!(bent && forearmUp && elbowOut && elbowNotLow)) return false;
+    const hand = handForArm(hands, arm, body);
+    return !hand || isFistHand(hand);
+  });
+}
+
+// 🙌 バンザイ：両手首が頭より上、両肘も肩より上
+function detectBanzai({ arms, body }) {
+  if (arms.length < 2) return false;
+  return arms.every((arm) =>
+    arm.wrist.y < body.nose.y - TH.banzaiAbove * body.headH && arm.elbow.y < arm.shoulder.y);
+}
+
+// 🙅 腕でバツ：左右の手首が入れ替わっている（交差）＆ 胸〜顔の高さ
+function detectArmsCross({ arms, body }) {
+  const L = arms.find((a) => a.side === "L"), R = arms.find((a) => a.side === "R");
+  if (!L || !R) return false;
+  const crossed = Math.sign(L.wrist.x - R.wrist.x) !== Math.sign(L.shoulder.x - R.shoulder.x);
+  const high = [L, R].every((a) => a.wrist.y < a.shoulder.y + 0.9 * body.shoulderW && a.wrist.y > body.nose.y - body.headH);
+  const bent = elbowAngle(L) < 150 && elbowAngle(R) < 150;
+  return crossed && high && bent;
+}
+
+// 🖕 中指を立てる（中指だけ伸びて、人差し指・薬指・小指は曲げている）
+function detectMiddleFinger({ hands }) {
+  return hands.some((hand) =>
+    isExtended(hand, H.MIDDLE_TIP, H.MIDDLE_PIP)
+    && isCurled(hand, H.INDEX_TIP, H.INDEX_PIP)
+    && isCurled(hand, H.RING_TIP, H.RING_PIP)
+    && isCurled(hand, H.PINKY_TIP, H.PINKY_PIP));
+}
+
+// 👍 グッド（4本の指は曲げて、親指だけ上に立てる）
+function detectThumbsUp({ hands }) {
+  return hands.some((hand) => {
+    if (!isFistHand(hand)) return false;
+    if (hand.world && fingerBend(hand, H.THUMB_TIP) > TH.bendExtended) return false; // 親指が伸びていること
+    const palm = dist(hand[H.WRIST], hand[H.MIDDLE_MCP]);
+    const t = sub(hand[H.THUMB_TIP], hand[H.THUMB_MCP]);
+    const thumbVertical = t.y < 0 && Math.abs(t.y) > Math.abs(t.x) * 1.2;
+    const thumbHigh = hand[H.THUMB_TIP].y < hand[H.INDEX_MCP].y - TH.thumbUp * palm;
+    return thumbVertical && thumbHigh;
+  });
+}
+
+// 🫵 相手（カメラ）を指さす
+//   カメラに向けた指は画面上で短く見えるので、3D座標の奥行き z で判定する
+function detectPointYou({ hands }) {
+  return hands.some((hand) => {
+    // 3D角度で判定するので、カメラ方向を向いて短く見える指でも「伸びている」と分かる
+    if (!isIndexOnly(hand)) return false;
+    const pts = hand.world || hand;
+    const tip = pts[H.INDEX_TIP], mcp = pts[H.INDEX_MCP];
+    const dz = tip.z - mcp.z; // マイナス＝カメラに近づく方向
+    return dz < 0 && -dz / (dist3(tip, mcp) + 1e-9) > TH.pointYouZ;
+  });
+}
+
+// 😩 頭を抱える
+//   腕が取れるとき：肘を肩の高さ近くまで上げ、手首が頭の近くにある腕を数える
+//     2本 → 確定 ／ 1本 → 手の位置（下の判定）でも頭の横にあれば確定
+//   ※ 手が頭の後ろに隠れて手を検出できなくても、腕の形で分かる
+function detectHeadHold(ctx) {
+  const { arms, body } = ctx;
+  const handOnHead = detectHandOnHead(ctx);
+  if (arms.length === 0 || !body) return handOnHead;
+  const raised = arms.filter((arm) =>
+    dist(arm.wrist, body.nose) < TH.headHoldWrist * body.headH
+    && arm.wrist.y < body.nose.y + 0.2 * body.headH
+    && arm.elbow.y < arm.shoulder.y + 0.15 * body.headH
+    && elbowAngle(arm) < 110).length;
+  return raised >= 2 || (raised === 1 && handOnHead);
+}
+// 手のランドマークだけで見る「手のひらが頭のてっぺん or こめかみ付近」
+function detectHandOnHead({ hands, face, faceInfo: fi }) {
+  if (!fi) return false;
+  const top = face[F.TOP];
+  const center = mid(top, face[F.CHIN]);
+  return hands.some((hand) => {
+    const palm = avg([hand[H.WRIST], hand[H.INDEX_MCP], hand[H.MIDDLE_MCP], hand[H.PINKY_MCP]]);
+    const dx = Math.abs(palm.x - center.x) / fi.height;
+    const aboveCenter = palm.y < center.y - 0.1 * fi.height;
+    const notTooHigh = palm.y > top.y - TH.headHoldAboveTop * fi.height;
+    const nearHead = dx < TH.headHoldSide;
+    const onEdge = dx > TH.headHoldEdge || palm.y < top.y + 0.15 * fi.height; // 目の前は除外
+    return aboveCenter && notTooHigh && nearHead && onEdge;
+  });
+}
+
+// 👅 舌を出す（唇の間がピンク〜赤っぽい色で埋まっている）
+//   tongueRatio はメインループで映像のピクセルから計算して ctx に入れている
+function detectTongueOut({ faceInfo: fi, tongueRatio }) {
+  return !!fi && fi.lipGap / fi.height > TH.tongueMinGap && tongueRatio > TH.tongueRatio;
+}
+
+// =====================================================================
+//  ジェスチャー登録表（上から順に判定し、最初に当てはまったものを採用＝優先順位）
+//  emoji   : 猫に重ねる絵文字
+//  pos     : 猫ウィンドウ内での位置（%）と大きさ（px）
+//  catFace : 猫を絵文字で仮置きしているとき、猫の顔ごと差し替える場合に指定
+// =====================================================================
+//  how     : 画面下のヒントに出す説明
+const GESTURES = [
+  { name: "shush",         label: "しーっ 🤫",       how: "☝️ 唇に人差し指",      emoji: "🤫", pos: { x: 78, y: 74, size: 72 },  detect: detectShush },
+  { name: "middle_finger", label: "中指 🖕",         how: "🖕 中指を立てる",      emoji: "🖕", pos: { x: 80, y: 70, size: 80 },  detect: detectMiddleFinger, catFace: "😾" },
+  { name: "thumbs_up",     label: "グッド 👍",       how: "👍 親指を立てる",      emoji: "👍", pos: { x: 82, y: 72, size: 80 },  detect: detectThumbsUp, catFace: "😸" },
+  { name: "point_you",     label: "相手を指さし 🫵", how: "🫵 カメラを指さす",    emoji: "🫵", pos: { x: 76, y: 72, size: 84 },  detect: detectPointYou },
+  { name: "point_mouth",   label: "口元を指さし 👅", how: "👉 口元を指さす",      emoji: "👅", pos: { x: 50, y: 70, size: 54 },  detect: detectPointMouth },
+  { name: "point_up",      label: "上を指さし 🕶️",  how: "☝️ 上を指さす",        emoji: "🕶️", pos: { x: 50, y: 46, size: 120 }, detect: detectPointUp },
+  { name: "banzai",        label: "バンザイ 🙌",     how: "🙌 両手を頭の上に",    emoji: "🙌", pos: { x: 50, y: 14, size: 70 },  detect: detectBanzai, catFace: "😸" },
+  { name: "arms_cross",    label: "バツ 🙅",         how: "🙅 腕でバツ",          emoji: "❌", pos: { x: 50, y: 62, size: 110 }, detect: detectArmsCross, catFace: "😾" },
+  { name: "head_hold",     label: "頭を抱える 😩",   how: "😩 両手で頭を抱える",  emoji: "💦", pos: { x: 20, y: 22, size: 56 },  detect: detectHeadHold, catFace: "😿" },
+  { name: "flex",          label: "力こぶ 💪",       how: "💪 肘を曲げて力こぶ",  emoji: "💪", pos: { x: 82, y: 72, size: 84 },  detect: detectFlex },
+  { name: "fist",          label: "拳 ✊",           how: "✊ 拳をにぎる",        emoji: "✊", pos: { x: 82, y: 72, size: 76 },  detect: detectFist },
+  { name: "tongue_out",    label: "あっかんべー 😛", how: "😛 舌を出す",          emoji: "👅", pos: { x: 50, y: 72, size: 64 },  detect: detectTongueOut },
+];
+const NONE = { name: "none", label: "", emoji: "" };
+
+function classify(ctx) {
+  return GESTURES.find((g) => g.detect(ctx)) ?? NONE;
+}
+
+// =====================================================================
+//  表情（Face Landmarker のブレンドシェイプで判定）
+//  ブレンドシェイプ＝顔の動き 52 種類のスコア（0〜1）。ctx.bs.smile のように使う
+//    smile:口角が上がる  jawOpen:あごが開く  blinkL/R:目を閉じる  eyeWide:目を見開く
+//    browDown:眉をひそめる  browInnerUp:眉の内側が上がる（困り眉）  frown:口角が下がる
+//    pucker:口をすぼめる  cheekPuff:頬をふくらませる
+//  表情は「猫の顔（catFace）」と「添え絵文字（accent）」を変える。
+//  手のポーズとは別レイヤーなので、例えば「にっこり＋グッド」が同時に出る。
+// =====================================================================
+const TH_EXPR = {
+  wink: 0.5,        // 片目を閉じた判定（その目の blink がこれ以上）
+  winkDiff: 0.3,    // 左右の目の blink の差がこれ以上
+  eyesClosed: 0.5,  // 両目を閉じた判定
+  pucker: 0.6,
+  cheekPuff: 0.3,
+  laughJaw: 0.25,   // 大笑い：笑顔＋あごがこれ以上開く
+  surpriseJaw: 0.4, // びっくり：あごが大きく開く（笑顔ではない）
+  surpriseBrow: 0.6,
+  smile: 0.5,
+  angryBrow: 0.45,
+  sadFrown: 0.3,
+  sadBrow: 0.5,
+};
+
+// 各表情の判定関数（bs = ブレンドシェイプ）
+const exprWink = ({ bs }) =>
+  Math.max(bs.blinkL, bs.blinkR) > TH_EXPR.wink && Math.abs(bs.blinkL - bs.blinkR) > TH_EXPR.winkDiff;
+const exprSleepy = ({ bs }) => bs.blinkL > TH_EXPR.eyesClosed && bs.blinkR > TH_EXPR.eyesClosed;
+const exprKiss = ({ bs }) => bs.pucker > TH_EXPR.pucker;
+const exprPuff = ({ bs }) => bs.cheekPuff > TH_EXPR.cheekPuff;
+const exprLaugh = ({ bs }) => bs.smile > TH_EXPR.smile && bs.jawOpen > TH_EXPR.laughJaw;
+// 舌を出しているときもあごは開くので、舌の色が出ているときは「びっくり」にしない
+const exprSurprised = ({ bs, tongueRatio }) => tongueRatio < TH.tongueRatio && bs.smile < 0.3
+  && (bs.jawOpen > TH_EXPR.surpriseJaw || (bs.browInnerUp > TH_EXPR.surpriseBrow && bs.eyeWide > 0.3));
+const exprSmile = ({ bs }) => bs.smile > TH_EXPR.smile;
+const exprAngry = ({ bs }) => bs.browDown > TH_EXPR.angryBrow && bs.smile < 0.3;
+const exprSad = ({ bs }) => bs.smile < 0.2 && (bs.frown > TH_EXPR.sadFrown || bs.browInnerUp > TH_EXPR.sadBrow);
+
+// 表情の登録表（上から優先）。accentPos は添え絵文字の位置
+const EXPRESSIONS = [
+  { name: "wink",      label: "ウインク 😉",   how: "😉 片目をつぶる",       catFace: "😼", accent: "✨", accentPos: { x: 18, y: 26, size: 48 }, detect: exprWink },
+  { name: "sleepy",    label: "おねむ 😴",     how: "😌 両目を閉じる",       catFace: "🐱", accent: "💤", accentPos: { x: 82, y: 20, size: 52 }, detect: exprSleepy },
+  { name: "kiss",      label: "ちゅー 😘",     how: "😗 口をすぼめる",       catFace: "😽", accent: "💋", accentPos: { x: 80, y: 28, size: 48 }, detect: exprKiss },
+  { name: "puff",      label: "ぷくー 😤",     how: "🐡 頬をふくらませる",   catFace: "😾", accent: "💨", accentPos: { x: 84, y: 56, size: 52 }, detect: exprPuff },
+  { name: "laugh",     label: "大笑い 😆",     how: "😆 口を開けて笑う",     catFace: "😹", accent: "🎵", accentPos: { x: 18, y: 22, size: 48 }, detect: exprLaugh },
+  { name: "surprised", label: "びっくり 😲",   how: "😲 口を大きく開ける",   catFace: "🙀", accent: "❗", accentPos: { x: 82, y: 18, size: 56 }, detect: exprSurprised },
+  { name: "smile",     label: "にっこり 😊",   how: "😊 にっこり笑う",       catFace: "😸", accent: "💕", accentPos: { x: 82, y: 22, size: 44 }, detect: exprSmile },
+  { name: "angry",     label: "おこ 😠",       how: "😠 眉をひそめる",       catFace: "😾", accent: "💢", accentPos: { x: 80, y: 20, size: 52 }, detect: exprAngry },
+  { name: "sad",       label: "しょんぼり 😢", how: "😢 困り眉・口角を下げる", catFace: "😿", accent: "💧", accentPos: { x: 22, y: 30, size: 44 }, detect: exprSad },
+];
+
+// MediaPipe のカテゴリ名 → 使いやすい名前（左右は平均）にまとめる
+function readBlendshapes(faceRes) {
+  const cats = faceRes.faceBlendshapes?.[0]?.categories;
+  if (!cats) return null;
+  const s = {};
+  for (const c of cats) s[c.categoryName] = c.score;
+  const avg2 = (a, b) => ((s[a] ?? 0) + (s[b] ?? 0)) / 2;
+  return {
+    smile: avg2("mouthSmileLeft", "mouthSmileRight"),
+    frown: avg2("mouthFrownLeft", "mouthFrownRight"),
+    jawOpen: s.jawOpen ?? 0,
+    blinkL: s.eyeBlinkLeft ?? 0,
+    blinkR: s.eyeBlinkRight ?? 0,
+    eyeWide: avg2("eyeWideLeft", "eyeWideRight"),
+    browDown: avg2("browDownLeft", "browDownRight"),
+    browInnerUp: s.browInnerUp ?? 0,
+    pucker: s.mouthPucker ?? 0,
+    cheekPuff: s.cheekPuff ?? 0,
+  };
+}
+
+function classifyExpression(ctx) {
+  if (!ctx.bs) return NONE;
+  return EXPRESSIONS.find((e) => e.detect(ctx)) ?? NONE;
+}
+
+// =====================================================================
+//  チラつき防止：直近 window フレームの多数決で、minVotes 回以上出たものに切り替える
+//  （手のポーズ用と表情用で別々に持つ）
+// =====================================================================
+function makeVoter(windowSize, minVotes) {
+  const history = [];
+  const voter = { stable: NONE };
+  voter.update = (raw) => {
+    history.push(raw);
+    if (history.length > windowSize) history.shift();
+    const counts = new Map();
+    for (const g of history) counts.set(g, (counts.get(g) || 0) + 1);
+    let best = NONE, bestN = 0;
+    for (const [g, n] of counts) if (n > bestN) { best = g; bestN = n; }
+    if (bestN >= minVotes) voter.stable = best;
+    return voter.stable;
+  };
+  return voter;
+}
+const gestureVoter = makeVoter(VOTE_WINDOW, VOTE_MIN);
+// 表情はまばたきなど一瞬の動きを拾わないよう、少し長めの窓で判定
+const exprVoter = makeVoter(10, 7);
+
+// =====================================================================
+//  猫アバターの表示
+// =====================================================================
+const catEl = document.getElementById("cat");
+const overlayEl = document.getElementById("overlay");
+const accentEl = document.getElementById("accent");
+const gestureNameEl = document.getElementById("gestureName");
+
+// 猫の本体を表示する（画像があれば画像、なければ絵文字）
+function setCat(src, emoji) {
+  if (src) {
+    let img = catEl.querySelector("img");
+    if (!img) { catEl.textContent = ""; img = document.createElement("img"); img.alt = "cat"; catEl.appendChild(img); }
+    if (img.src !== src) img.src = src;
+  } else {
+    catEl.textContent = emoji || CAT_EMOJI;
+  }
+}
+
+// 絵文字レイヤー（overlay / accent）を位置つきで表示。変わったときだけポンッと出す
+function setLayer(el, emoji = "", pos) {
+  const key = emoji + JSON.stringify(pos ?? null);
+  if (el.dataset.key === key) return; // 絵文字も位置も同じなら何もしない
+  el.dataset.key = key;
+  el.textContent = emoji;
+  if (emoji && pos) {
+    el.style.left = pos.x + "%";
+    el.style.top = pos.y + "%";
+    el.style.fontSize = pos.size + "px";
+  }
+  el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop");
+}
+
+let shownKey = null;
+let current = { g: NONE, e: NONE };
+// g = 手のポーズ、e = 表情
+//   表示の優先順位：
+//   ① 手のポーズの画像 → 猫ごと差し替え
+//   ② 表情の画像 → 猫の本体として使い、手のポーズの絵文字を重ねる
+//   ③ 基本の画像（なければ絵文字の猫）＋ 表情の顔・添え絵文字 ＋ 手のポーズの絵文字
+function renderAvatar(g, e = NONE) {
+  const key = g.name + "|" + e.name;
+  if (shownKey === key) return; // 変化がなければ何もしない
+  shownKey = key;
+  current = { g, e };
+  highlightActiveSlot([g.name, e.name]);
+  gestureNameEl.textContent = chkLabel.checked ? [g.label, e.label].filter(Boolean).join(" ＋ ") : "";
+
+  if (poseImages[g.name]) {                     // ①
+    setCat(poseImages[g.name]);
+    setLayer(overlayEl, ""); setLayer(accentEl, "");
+    return;
+  }
+  if (poseImages[e.name]) {                     // ②
+    setCat(poseImages[e.name]);
+    setLayer(overlayEl, g.emoji, g.pos); setLayer(accentEl, "");
+    return;
+  }
+  const base = poseImages.base || CAT_IMAGE_URL; // ③
+  // 猫の顔：表情があれば表情優先、なければ手のポーズの指定
+  setCat(base, base ? null : (e.catFace || g.catFace));
+  setLayer(overlayEl, g.emoji, g.pos);
+  setLayer(accentEl, e.accent, e.accentPos);
+}
+
+// =====================================================================
+//  ポーズ画像の割り当て（貼り付け／ドロップ／ファイル選択）
+//  ・枠をクリックで選択 → Ctrl+V で貼り付け
+//  ・枠に画像ファイルをドラッグ＆ドロップ
+//  ・選択中の枠をもう一度クリック → ファイル選択
+//  画像はブラウザ（localStorage）に保存され、次回開いても残る。
+// =====================================================================
+const STORAGE_KEY = "catAvatarMirror.poseImages.v1";
+const MAX_IMAGE_SIZE = 512; // 保存容量節約のため長辺をこのpxに縮小
+
+// 枠の一覧：基本の猫 ＋ 手のポーズ ＋ 表情（登録表に足すと自動で枠も増える）
+const shortLabel = (x) => x.label.replace(/\s*\S+$/u, "") || x.name;
+const SLOT_GROUPS = [
+  { title: "基本", slots: [{ name: "base", label: "基本", emoji: CAT_EMOJI }] },
+  { title: "手・腕のポーズ（猫ごと差し替え）", slots: GESTURES.map((g) => ({ name: g.name, label: shortLabel(g), emoji: g.emoji })) },
+  { title: "表情（猫の本体として使用）", slots: EXPRESSIONS.map((e) => ({ name: e.name, label: shortLabel(e), emoji: e.catFace })) },
+];
+
+let poseImages = {};
+try { poseImages = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { poseImages = {}; }
+function savePoseImages() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(poseImages)); }
+  catch (e) { alert("画像を保存できませんでした（容量オーバーかも）。今回の表示には使われます。"); }
+}
+
+let selectedSlot = "base";
+const slotGrid = document.getElementById("slotGrid");
+const filePicker = document.getElementById("filePicker");
+
+function renderSlots() {
+  slotGrid.innerHTML = "";
+  for (const s of SLOT_GROUPS.flatMap((grp) => [{ header: grp.title }, ...grp.slots])) {
+    if (s.header) {                       // グループの見出し（横いっぱい）
+      slotGrid.insertAdjacentHTML("beforeend", `<div class="slot-header">${s.header}</div>`);
+      continue;
+    }
+    const el = document.createElement("div");
+    el.className = "slot" + (s.name === selectedSlot ? " selected" : "");
+    el.dataset.name = s.name;
+    el.title = `${s.label}：クリックで選択 → Ctrl+V で貼り付け`;
+    el.innerHTML = poseImages[s.name]
+      ? `<img src="${poseImages[s.name]}" alt=""><button class="clear" title="削除">×</button>`
+      : `<span>${s.emoji}</span>`;
+    el.insertAdjacentHTML("beforeend", `<div class="slot-label">${s.label}</div>`);
+
+    el.addEventListener("click", (ev) => {
+      if (ev.target.classList.contains("clear")) {          // × で削除
+        delete poseImages[s.name]; savePoseImages(); refreshAfterChange(); return;
+      }
+      if (selectedSlot === s.name) { filePicker.click(); return; } // 2回目のクリックでファイル選択
+      selectedSlot = s.name; renderSlots();
+    });
+    el.addEventListener("dragover", (ev) => { ev.preventDefault(); el.classList.add("dragover"); });
+    el.addEventListener("dragleave", () => el.classList.remove("dragover"));
+    el.addEventListener("drop", (ev) => {
+      ev.preventDefault(); el.classList.remove("dragover");
+      const file = [...ev.dataTransfer.files].find((f) => f.type.startsWith("image/"));
+      if (file) { selectedSlot = s.name; assignImage(s.name, file); }
+    });
+    slotGrid.appendChild(el);
+  }
+  highlightActiveSlot([current.g.name, current.e.name]);
+}
+
+// 今認識中のポーズ・表情の枠を光らせる
+function highlightActiveSlot(names) {
+  slotGrid.querySelectorAll(".slot").forEach((el) => el.classList.toggle("active", names.includes(el.dataset.name)));
+}
+
+// 画像ファイル(Blob) → 縮小した dataURL にしてスロットに保存
+async function assignImage(slotName, blob) {
+  const bmp = await createImageBitmap(blob);
+  const scale = Math.min(1, MAX_IMAGE_SIZE / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  poseImages[slotName] = c.toDataURL("image/png"); // PNGで透過を保持
+  savePoseImages();
+  refreshAfterChange();
+}
+
+function refreshAfterChange() {
+  renderSlots();
+  shownKey = null;                   // 強制再描画
+  overlayEl.dataset.key = ""; accentEl.dataset.key = "";
+  renderAvatar(current.g, current.e);
+}
+
+// ページのどこで Ctrl+V しても、選択中の枠に入る
+document.addEventListener("paste", (ev) => {
+  const item = [...ev.clipboardData.items].find((i) => i.type.startsWith("image/"));
+  if (!item) return;
+  ev.preventDefault();
+  assignImage(selectedSlot, item.getAsFile());
+});
+filePicker.addEventListener("change", () => {
+  if (filePicker.files[0]) assignImage(selectedSlot, filePicker.files[0]);
+  filePicker.value = "";
+});
+
+// =====================================================================
+//  メイン処理：カメラ起動 → 毎フレーム推論 → 判定 → 描画
+// =====================================================================
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx2d = canvas.getContext("2d");
+const drawer = new DrawingUtils(ctx2d);
+const statusEl = document.getElementById("status");
+const debugLabel = document.getElementById("debugLabel");
+const chkSkeleton = document.getElementById("chkSkeleton");
+const chkLabel = document.getElementById("chkLabel");
+
+chkLabel.addEventListener("change", () => {
+  debugLabel.style.display = chkLabel.checked ? "" : "none";
+  shownKey = null;
+  renderAvatar(current.g, current.e);
+});
+
+let handLandmarker, faceLandmarker, poseLandmarker;
+
+// Pose の結果から「腕」と「体」の情報を作る（可視度が低い腕は除外）
+function buildBody(pose, fi) {
+  if (!pose) return { arms: [], body: null };
+  const shoulderW = dist(pose[P.L_SHOULDER], pose[P.R_SHOULDER]);
+  const body = {
+    shoulderW,
+    nose: pose[P.NOSE],
+    headH: fi ? fi.height : shoulderW * 0.75, // 顔が取れなければ肩幅から頭の大きさを推定
+  };
+  const arms = [
+    { side: "L", shoulder: pose[P.L_SHOULDER], elbow: pose[P.L_ELBOW], wrist: pose[P.L_WRIST] },
+    { side: "R", shoulder: pose[P.R_SHOULDER], elbow: pose[P.R_ELBOW], wrist: pose[P.R_WRIST] },
+  ].filter((a) => Math.min(a.shoulder.v, a.elbow.v, a.wrist.v) > TH.poseVisibility);
+  return { arms, body };
+}
+
+async function init() {
+  // ヒント一覧は GESTURES / EXPRESSIONS から自動生成
+  document.getElementById("hintList").innerHTML =
+    "<b>手・腕</b><br>" + GESTURES.map((g) => `${g.how} → ${g.emoji}`).join("<br>")
+    + "<br><b>表情</b><br>" + EXPRESSIONS.map((e) => `${e.how} → ${e.catFace}${e.accent}`).join("<br>") + "<br>";
+  renderSlots();
+  renderAvatar(NONE, NONE);
+  try {
+    const fileset = await FilesetResolver.forVisionTasks(WASM_URL);
+    handLandmarker = await HandLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate: "GPU" },
+      runningMode: "VIDEO",
+      numHands: 2,
+    });
+    faceLandmarker = await FaceLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate: "GPU" },
+      runningMode: "VIDEO",
+      numFaces: 1,
+      outputFaceBlendshapes: true, // 表情スコアを出力
+    });
+    poseLandmarker = await PoseLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate: "GPU" },
+      runningMode: "VIDEO",
+      numPoses: 1,
+    });
+  } catch (e) {
+    statusEl.textContent = "モデルの読み込みに失敗しました：" + e.message;
+    console.error(e);
+    return;
+  }
+
+  statusEl.textContent = "カメラの許可を待っています…";
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 640, height: 480, facingMode: "user" }, audio: false,
+    });
+    video.srcObject = stream;
+    await video.play();
+  } catch (e) {
+    statusEl.textContent = "カメラを起動できません：" + e.message
+      + "\n（file:// で開いている場合は http://localhost から開いてください）";
+    console.error(e);
+    return;
+  }
+  statusEl.style.display = "none";
+  requestAnimationFrame(loop);
+}
+
+// 舌の検出：上唇と下唇の内側に挟まれた領域のピクセルを調べ、
+// 「ピンク〜赤（舌っぽい色）」の割合を 0〜1 で返す
+const sampleCanvas = document.createElement("canvas");
+const sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+function measureTongue(f) {
+  const W = video.videoWidth, Hh = video.videoHeight;
+  const up = f[F.LIP_UPPER], lo = f[F.LIP_LOWER];
+  const mouthW = Math.abs(f[F.MOUTH_IN_R].x - f[F.MOUTH_IN_L].x) * W;
+  const cx = (up.x + lo.x) / 2 * W;
+  const gap = (lo.y - up.y) * Hh;
+  // 唇そのもの（赤い）を拾わないよう、上下に 15% ずつ余白をとる
+  const x0 = Math.max(0, Math.round(cx - mouthW * 0.25));
+  const y0 = Math.max(0, Math.round(up.y * Hh + gap * 0.15));
+  const w = Math.round(mouthW * 0.5), h = Math.round(gap * 0.7);
+  if (w < 3 || h < 3) return 0;
+  sampleCanvas.width = w; sampleCanvas.height = h;
+  sampleCtx.drawImage(video, x0, y0, w, h, 0, 0, w, h);
+  const d = sampleCtx.getImageData(0, 0, w, h).data;
+  let hit = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    // 舌：赤が強く（緑の1.45倍以上・青の1.15倍以上）、暗すぎない。口の中（暗い）・歯（白）は外れる
+    if (r > 80 && r > g * 1.45 && r > b * 1.15 && (r + g + b) / 3 > 60) hit++;
+  }
+  return hit / (w * h);
+}
+
+let lastVideoTime = -1;
+function loop() {
+  if (video.currentTime !== lastVideoTime && video.videoWidth > 0) {
+    lastVideoTime = video.currentTime;
+    const now = performance.now();
+    const handRes = handLandmarker.detectForVideo(video, now);
+    const faceRes = faceLandmarker.detectForVideo(video, now);
+    const poseRes = poseLandmarker.detectForVideo(video, now);
+
+    // 縦横比を揃えた座標に変換（判定用）
+    //   z（奥行き）は x と同じ縮尺なので x と同様に aspect を掛ける。v は可視度
+    const aspect = video.videoWidth / video.videoHeight;
+    const norm = (lms) => lms.map((p) => ({ x: p.x * aspect, y: p.y, z: p.z * aspect, v: p.visibility ?? 1 }));
+    // 手：画像座標に加えて、3D実寸座標(world)を .world として持たせる（指の角度判定用）
+    const hands = handRes.landmarks.map((lms, i) => {
+      const h = norm(lms);
+      if (handRes.worldLandmarks?.[i]) h.world = handRes.worldLandmarks[i];
+      return h;
+    });
+    const rawFace = faceRes.faceLandmarks[0] || null;
+    const face = rawFace ? norm(rawFace) : null;
+    const fi = faceInfo(face);
+    const tongueRatio = fi && fi.lipGap / fi.height > TH.tongueMinGap ? measureTongue(rawFace) : 0;
+    const rawPose = poseRes.landmarks[0] || null;
+    const { arms, body } = buildBody(rawPose ? norm(rawPose) : null, fi);
+
+    const bs = readBlendshapes(faceRes);
+
+    const ctx = { hands, face, faceInfo: fi, tongueRatio, arms, body, bs };
+    const raw = classify(ctx);
+    const stable = gestureVoter.update(raw);
+    const rawExpr = classifyExpression(ctx);
+    const stableExpr = exprVoter.update(rawExpr);
+    renderAvatar(stable, stableExpr);
+
+    // ---- デバッグ描画 ----
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    ctx2d.clearRect(0, 0, canvas.width, canvas.height);
+    if (chkSkeleton.checked) {
+      // 肩・腕（黄緑）
+      if (rawPose) {
+        drawer.drawConnectors(rawPose, ARM_CONNECTIONS, { color: "#b5e48c", lineWidth: 5 });
+        drawer.drawLandmarks([11, 12, 13, 14, 15, 16].map((i) => rawPose[i]), { color: "#52b788", radius: 5 });
+      }
+      for (const lms of handRes.landmarks) {
+        drawer.drawConnectors(lms, HandLandmarker.HAND_CONNECTIONS, { color: "#8ecae6", lineWidth: 4 });
+        drawer.drawLandmarks(lms, { color: "#ff8fab", lineWidth: 1, radius: 3 });
+      }
+      // 口の中心も目印として描く
+      const f = faceRes.faceLandmarks[0];
+      if (f) {
+        const m = mid(f[F.LIP_UPPER], f[F.LIP_LOWER]);
+        ctx2d.fillStyle = "#ffd166";
+        ctx2d.beginPath(); ctx2d.arc(m.x * canvas.width, m.y * canvas.height, 6, 0, Math.PI * 2); ctx2d.fill();
+      }
+    }
+    if (chkLabel.checked) {
+      debugLabel.textContent =
+        `raw    : ${raw.name}\nstable : ${stable.name}\nhands  : ${hands.length}  face: ${face ? "yes" : "no"}`
+        + `\nexpr   : ${rawExpr.name} → ${stableExpr.name}`
+        + (bs ? `\nface   : 笑${bs.smile.toFixed(2)} 顎${bs.jawOpen.toFixed(2)} 目${bs.blinkL.toFixed(2)}/${bs.blinkR.toFixed(2)}`
+              + ` 眉↓${bs.browDown.toFixed(2)} 眉↑${bs.browInnerUp.toFixed(2)}`
+              + `\n         口角↓${bs.frown.toFixed(2)} すぼめ${bs.pucker.toFixed(2)} 頬${bs.cheekPuff.toFixed(2)}` : "")
+        + `\ntongue : ${tongueRatio.toFixed(2)}  mouth: ${fi ? (fi.lipGap / fi.height).toFixed(2) : "-"}`
+        + `\narms   : ${arms.map((a) => `${a.side} 肘${elbowAngle(a).toFixed(0)}°`).join("  ") || "-"}`
+        + `\nfinger : ${hands.map((h) => h.world
+            ? [8, 12, 16, 20].map((t) => fingerBend(h, t).toFixed(0)).join("/") : "2D").join("  ") || "-"}`;
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+init();
+</script>
+</body>
+</html>
