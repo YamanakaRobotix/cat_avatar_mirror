@@ -198,7 +198,10 @@ import {
 const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
 const HAND_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 const FACE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
-const POSE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+// 体のモデル：既定は full（lite より腕が正確）。重い端末は ?pose=lite、高性能なら ?pose=heavy
+const POSE_VARIANT = ["lite", "full", "heavy"].includes(new URLSearchParams(location.search).get("pose"))
+  ? new URLSearchParams(location.search).get("pose") : "full";
+const POSE_MODEL_URL = `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${POSE_VARIANT}/float16/1/pose_landmarker_${POSE_VARIANT}.task`;
 
 // 猫画像のURL。空文字なら 🐱 絵文字で仮置き。
 // 例: "./cat.png"（index.html と同じフォルダに置いた画像）
@@ -254,6 +257,38 @@ const F = { TOP: 10, CHIN: 152, LIP_UPPER: 13, LIP_LOWER: 14, MOUTH_IN_L: 78, MO
 // Pose：L/R は本人から見た左右（鏡表示では画面の右が L）
 const P = { NOSE: 0, L_SHOULDER: 11, R_SHOULDER: 12, L_ELBOW: 13, R_ELBOW: 14, L_WRIST: 15, R_WRIST: 16 };
 const ARM_CONNECTIONS = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16]].map(([start, end]) => ({ start, end }));
+const TORSO_CONNECTIONS = [[11, 23], [12, 24], [23, 24]].map(([start, end]) => ({ start, end }));
+const DRAW_VISIBILITY = 0.5; // これより見えていない関節は描かない（画面の外・隠れた腕が暴れて見えるのを防ぐ）
+
+// ---------------------------------------------------------------------
+//  骨格のブレを抑える（One Euro フィルター）
+//  止まっているときは強くならし、速く動くときはすぐ追いつく（遅れを小さく）
+// ---------------------------------------------------------------------
+const SMOOTH = { minCutoff: 1.2, beta: 6, dCutoff: 1.0, resetSec: 0.35 };
+const lowpassA = (cutoff, dt) => 1 / (1 + 1 / (2 * Math.PI * cutoff * dt));
+class OneEuro {
+  constructor() { this.x = null; this.dx = 0; }
+  filter(v, dt) {
+    if (this.x === null) { this.x = v; return v; }
+    const d = (v - this.x) / dt;
+    this.dx += lowpassA(SMOOTH.dCutoff, dt) * (d - this.dx);
+    const cutoff = SMOOTH.minCutoff + SMOOTH.beta * Math.abs(this.dx);
+    this.x += lowpassA(cutoff, dt) * (v - this.x);
+    return this.x;
+  }
+}
+const smoothers = new Map(); // "pose" / "hand:Left" など → { t, f: [OneEuro ×3] × 関節数 }
+function smoothLandmarks(key, lms, tSec) {
+  if (!lms) return lms;
+  let s = smoothers.get(key);
+  if (!s || s.f.length !== lms.length || tSec - s.t > SMOOTH.resetSec) {
+    s = { t: tSec, f: lms.map(() => [new OneEuro(), new OneEuro(), new OneEuro()]) };
+    smoothers.set(key, s);
+  }
+  const dt = Math.max(1 / 120, tSec - s.t);
+  s.t = tSec;
+  return lms.map((p, i) => ({ ...p, x: s.f[i][0].filter(p.x, dt), y: s.f[i][1].filter(p.y, dt), z: s.f[i][2].filter(p.z, dt) }));
+}
 
 // =====================================================================
 //  幾何ヘルパー
@@ -698,10 +733,30 @@ const SLOT_GROUPS = [
   { title: "表情（猫の本体として使用）", slots: EXPRESSIONS.map((e) => ({ name: e.name, label: shortLabel(e), emoji: e.catFace })) },
 ];
 
-let poseImages = {};
-try { poseImages = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { poseImages = {}; }
+// 組み込みの画像（リポジトリの cat_avatar_images.json。誰が開いても最初から出る）＋ 自分で入れた画像（このブラウザだけ）
+//   自分の画像が優先。組み込みの画像を × で消したときは "" を覚えて隠す
+const BUILTIN_IMAGES_URL = "cat_avatar_images.json";
+let builtinImages = {};
+let userImages = {};
+try { userImages = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { userImages = {}; }
+let poseImages = {};   // 実際に使う画像（組み込み ＋ 自分の）
+function rebuildImages() {
+  poseImages = { ...builtinImages };
+  for (const [k, v] of Object.entries(userImages)) { if (v) poseImages[k] = v; else delete poseImages[k]; }
+}
+rebuildImages();
+async function loadBuiltinImages() {
+  try {
+    const r = await fetch(BUILTIN_IMAGES_URL, { cache: "no-cache" });
+    if (!r.ok) return;
+    const d = await r.json();
+    builtinImages = Object.fromEntries(Object.entries(d.images || d).filter(([, v]) => typeof v === "string" && v));
+    rebuildImages();
+  } catch { /* 無ければ絵文字のまま */ }
+}
 function savePoseImages() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(poseImages)); }
+  rebuildImages();
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(userImages)); }
   catch (e) { alert("画像を保存できませんでした（容量オーバーかも）。今回の表示には使われます。"); }
 }
 
@@ -727,7 +782,8 @@ function renderSlots() {
 
     el.addEventListener("click", (ev) => {
       if (ev.target.classList.contains("clear")) {          // × で削除
-        delete poseImages[s.name]; savePoseImages(); refreshAfterChange(); return;
+        if (builtinImages[s.name]) userImages[s.name] = ""; else delete userImages[s.name];
+        savePoseImages(); refreshAfterChange(); return;
       }
       if (selectedSlot === s.name) { filePicker.click(); return; } // 2回目のクリックでファイル選択
       selectedSlot = s.name; renderSlots();
@@ -756,7 +812,7 @@ async function assignImage(slotName, blob) {
   const c = document.createElement("canvas");
   c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-  poseImages[slotName] = c.toDataURL("image/png"); // PNGで透過を保持
+  userImages[slotName] = c.toDataURL("image/png"); // PNGで透過を保持
   savePoseImages();
   refreshAfterChange();
 }
@@ -798,7 +854,7 @@ importPicker.addEventListener("change", async () => {
     const d = JSON.parse(await f.text());
     const imgs = d.images || d;
     let n = 0;
-    for (const [k, v] of Object.entries(imgs)) if (typeof v === "string" && v.startsWith("data:image/")) { poseImages[k] = v; n++; }
+    for (const [k, v] of Object.entries(imgs)) if (typeof v === "string" && v.startsWith("data:image/")) { userImages[k] = v; n++; }
     savePoseImages(); refreshAfterChange();
     alert(`${n} 枚の画像を読み込みました`);
   } catch (e) { alert("読み込めませんでした（書き出したファイルを選んでください）"); }
@@ -845,25 +901,34 @@ async function init() {
   document.getElementById("hintList").innerHTML =
     "<b>手・腕</b><br>" + GESTURES.map((g) => `${g.how} → ${g.emoji}`).join("<br>")
     + "<br><b>表情</b><br>" + EXPRESSIONS.map((e) => `${e.how} → ${e.catFace}${e.accent}`).join("<br>") + "<br>";
+  await loadBuiltinImages();
   renderSlots();
   renderAvatar(NONE, NONE);
   try {
     const fileset = await FilesetResolver.forVisionTasks(WASM_URL);
-    handLandmarker = await HandLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate: "GPU" },
+    // GPU で作れない端末（古いスマホ・一部のブラウザ）は CPU で作り直す
+    const create = async (cls, url, opts) => {
+      try { return await cls.createFromOptions(fileset, { baseOptions: { modelAssetPath: url, delegate: "GPU" }, ...opts }); }
+      catch (e) { console.warn("GPU で作れないので CPU で", e); return cls.createFromOptions(fileset, { baseOptions: { modelAssetPath: url, delegate: "CPU" }, ...opts }); }
+    };
+    handLandmarker = await create(HandLandmarker, HAND_MODEL_URL, {
       runningMode: "VIDEO",
       numHands: 2,
+      minHandDetectionConfidence: 0.6, // 手でない物を手と見る誤検出を減らす
+      minHandPresenceConfidence: 0.6,
+      minTrackingConfidence: 0.5,
     });
-    faceLandmarker = await FaceLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate: "GPU" },
+    faceLandmarker = await create(FaceLandmarker, FACE_MODEL_URL, {
       runningMode: "VIDEO",
       numFaces: 1,
       outputFaceBlendshapes: true, // 表情スコアを出力
     });
-    poseLandmarker = await PoseLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate: "GPU" },
+    poseLandmarker = await create(PoseLandmarker, POSE_MODEL_URL, {
       runningMode: "VIDEO",
       numPoses: 1,
+      minPoseDetectionConfidence: 0.6,
+      minPosePresenceConfidence: 0.6,
+      minTrackingConfidence: 0.6,
     });
   } catch (e) {
     statusEl.textContent = "モデルの読み込みに失敗しました：" + e.message;
@@ -874,7 +939,8 @@ async function init() {
   statusEl.textContent = "カメラの許可を待っています…";
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: 640, height: 480, facingMode: "user" }, audio: false,
+      // 解像度を上げると、離れた所の手・指が正確になる（カメラが出せる範囲で）
+      video: { width: { ideal: 1280 }, height: { ideal: 960 }, aspectRatio: { ideal: 4 / 3 }, facingMode: "user" }, audio: false,
     });
     video.srcObject = stream;
     await video.play();
@@ -929,7 +995,11 @@ function loop() {
     const aspect = video.videoWidth / video.videoHeight;
     const norm = (lms) => lms.map((p) => ({ x: p.x * aspect, y: p.y, z: p.z * aspect, v: p.visibility ?? 1 }));
     // 手：画像座標に加えて、3D実寸座標(world)を .world として持たせる（指の角度判定用）
-    const hands = handRes.landmarks.map((lms, i) => {
+    const tSec = now / 1000;
+    // ブレを抑えた座標（判定にも描画にも使う）。手は左右で別々にならす
+    const handLms = handRes.landmarks.map((lms, i) =>
+      smoothLandmarks("hand:" + (handRes.handedness?.[i]?.[0]?.categoryName ?? i), lms, tSec));
+    const hands = handLms.map((lms, i) => {
       const h = norm(lms);
       if (handRes.worldLandmarks?.[i]) h.world = handRes.worldLandmarks[i];
       return h;
@@ -938,7 +1008,7 @@ function loop() {
     const face = rawFace ? norm(rawFace) : null;
     const fi = faceInfo(face);
     const tongueRatio = fi && fi.lipGap / fi.height > TH.tongueMinGap ? measureTongue(rawFace) : 0;
-    const rawPose = poseRes.landmarks[0] || null;
+    const rawPose = smoothLandmarks("pose", poseRes.landmarks[0] || null, tSec);
     const { arms, body } = buildBody(rawPose ? norm(rawPose) : null, fi);
 
     const bs = readBlendshapes(faceRes);
@@ -957,10 +1027,13 @@ function loop() {
     if (chkSkeleton.checked) {
       // 肩・腕（黄緑）
       if (rawPose) {
-        drawer.drawConnectors(rawPose, ARM_CONNECTIONS, { color: "#b5e48c", lineWidth: 5 });
-        drawer.drawLandmarks([11, 12, 13, 14, 15, 16].map((i) => rawPose[i]), { color: "#52b788", radius: 5 });
+        const seen = (i) => (rawPose[i].visibility ?? 1) > DRAW_VISIBILITY;
+        const conn = (list) => list.filter((c) => seen(c.start) && seen(c.end));
+        drawer.drawConnectors(rawPose, conn(TORSO_CONNECTIONS), { color: "rgba(181,228,140,.55)", lineWidth: 4 });
+        drawer.drawConnectors(rawPose, conn(ARM_CONNECTIONS), { color: "#b5e48c", lineWidth: 5 });
+        drawer.drawLandmarks([11, 12, 13, 14, 15, 16].filter(seen).map((i) => rawPose[i]), { color: "#52b788", radius: 5 });
       }
-      for (const lms of handRes.landmarks) {
+      for (const lms of handLms) {
         drawer.drawConnectors(lms, HandLandmarker.HAND_CONNECTIONS, { color: "#8ecae6", lineWidth: 4 });
         drawer.drawLandmarks(lms, { color: "#ff8fab", lineWidth: 1, radius: 3 });
       }
