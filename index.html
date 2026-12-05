@@ -126,6 +126,8 @@
   .slot.selected { border: 3px solid var(--accent); transform: scale(1.04); }
   .slot.active { box-shadow: 0 0 0 3px var(--accent2); }   /* 今認識中のポーズ */
   .slot.dragover { border-color: var(--accent2); background: #eef8fc; }
+  .slots-io { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; }
+  .slots-io button { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 8px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
   .slot .clear {
     position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 50%;
     border: none; background: rgba(0,0,0,.55); color: #fff; font-size: 11px; line-height: 18px;
@@ -169,6 +171,11 @@
         <p class="slots-title">🖼️ ポーズ画像 <small>枠を選んで Ctrl+V／ドロップ／クリック</small></p>
         <div class="slot-grid" id="slotGrid"></div>
         <input type="file" id="filePicker" accept="image/*" hidden>
+        <p class="slots-io">
+          <button id="exportImages" title="枠の画像を全部 1 つのファイルに保存（別の PC・スマホ・URL へ移すとき）">💾 画像を書き出す</button>
+          <button id="importImages" title="書き出したファイルを読み込んで枠に戻す">📂 画像を読み込む</button>
+          <input type="file" id="importPicker" accept=".json,application/json" hidden>
+        </p>
       </div>
       <div class="hint">
         <span id="hintList"></span>
@@ -771,6 +778,30 @@ document.addEventListener("paste", (ev) => {
 filePicker.addEventListener("change", () => {
   if (filePicker.files[0]) assignImage(selectedSlot, filePicker.files[0]);
   filePicker.value = "";
+});
+
+// 画像の書き出し・読み込み（localStorage は開いた URL ごとに別なので、URL や端末を変えたらこれで移す）
+document.getElementById("exportImages").addEventListener("click", () => {
+  const n = Object.keys(poseImages).length;
+  if (!n) { alert("書き出す画像がありません（枠に画像が入っていない）"); return; }
+  const blob = new Blob([JSON.stringify({ app: "cat_avatar_mirror", v: 1, images: poseImages })], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "cat_avatar_images.json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+const importPicker = document.getElementById("importPicker");
+document.getElementById("importImages").addEventListener("click", () => importPicker.click());
+importPicker.addEventListener("change", async () => {
+  const f = importPicker.files[0]; importPicker.value = "";
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    const imgs = d.images || d;
+    let n = 0;
+    for (const [k, v] of Object.entries(imgs)) if (typeof v === "string" && v.startsWith("data:image/")) { poseImages[k] = v; n++; }
+    savePoseImages(); refreshAfterChange();
+    alert(`${n} 枚の画像を読み込みました`);
+  } catch (e) { alert("読み込めませんでした（書き出したファイルを選んでください）"); }
 });
 
 // =====================================================================
